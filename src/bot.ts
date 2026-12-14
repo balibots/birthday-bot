@@ -1,6 +1,5 @@
 import express, { NextFunction, Request, Response } from 'express';
 import { Bot, Context, GrammyError, HttpError } from 'grammy';
-import { limit } from '@grammyjs/ratelimiter';
 import proxy from 'express-http-proxy';
 import {
   birthdaysCommand,
@@ -19,6 +18,7 @@ import {
 import { insertGroupChat } from './postgres';
 import { setConfigForGroup } from './config';
 import { withChatId, withReply } from './middlewares';
+import { rateLimit } from './middlewares/rateLimit';
 import { t } from 'i18next';
 import './i18n';
 
@@ -49,36 +49,38 @@ BigInt.prototype['toJSON'] = function () {
 };
 /** ---- ignore, proceed ---- **/
 
-bot.use(
-  limit({
-    timeFrame: 6000,
-    limit: 1,
-    onLimitExceeded: async (ctx) => {
-      console.warn(
-        `[rate-limit] User ${ctx.from?.id} (${
-          ctx.from?.username || 'unknown'
-        }) exceeded rate limit in chat ${ctx.chat?.id}`
-      );
-      await ctx.reply(
-        'Too many messages. Please wait a minute before trying again.'
-      );
-    },
-  })
-);
+const COMMANDS = {
+  birthdays: ['aniversarios', 'birthdays'],
+  list: ['idades', 'list', 'ages'],
+  next: ['proximo', 'next'],
+  config: ['config'],
+  help: ['ajuda', 'help'],
+  all: ['all', 'calendar'],
+  start: ['start'],
+  feedback: ['feedback'],
+  debug: ['debug'],
+  add: ['add'],
+  remove: ['remove'],
+  magic: ['birthdaybot'],
+};
+
+// Only rate limit updates the bot actually handles - otherwise other bots'
+// commands (or general chatter) in groups trigger "too many messages" replies.
+bot.use(rateLimit(Object.values(COMMANDS).flat()));
 
 bot.use(setLanguage);
 
-bot.command(['aniversarios', 'birthdays'], withChatId, birthdaysCommand);
-bot.command(['idades', 'list', 'ages'], withChatId, listCommand);
-bot.command(['proximo', 'next'], withChatId, nextCommand);
-bot.command(['config'], withChatId, configCommand);
-bot.command(['ajuda', 'help'], helpCommand);
+bot.command(COMMANDS.birthdays, withChatId, birthdaysCommand);
+bot.command(COMMANDS.list, withChatId, listCommand);
+bot.command(COMMANDS.next, withChatId, nextCommand);
+bot.command(COMMANDS.config, withChatId, configCommand);
+bot.command(COMMANDS.help, helpCommand);
 
-bot.command(['all', 'calendar'], allBirthdaysCommand);
-bot.command('start', startCommand);
-bot.command('feedback', feedbackCommand);
+bot.command(COMMANDS.all, allBirthdaysCommand);
+bot.command(COMMANDS.start, startCommand);
+bot.command(COMMANDS.feedback, feedbackCommand);
 
-bot.command(['debug'], debug);
+bot.command(COMMANDS.debug, debug);
 
 async function debug(ctx: MyContext) {
   console.log(JSON.stringify(ctx, null, 2));
@@ -86,10 +88,10 @@ async function debug(ctx: MyContext) {
 
 // /add name, date
 // /add name, date, chatId (for private chats)
-bot.command('add', withChatId, addCommand);
-bot.command('remove', withChatId, removeCommand);
+bot.command(COMMANDS.add, withChatId, addCommand);
+bot.command(COMMANDS.remove, withChatId, removeCommand);
 
-bot.command('birthdaybot', withChatId, magicCommand);
+bot.command(COMMANDS.magic, withChatId, magicCommand);
 
 // Triggers
 bot.on('message:new_chat_members:me', async (ctx) => {
